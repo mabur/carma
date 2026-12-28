@@ -323,6 +323,10 @@ static inline bool carma_are_bits_equal(
     if (byte_count0 != byte_count1) {
         return false;
     }
+    // Empty ranges may have null data, and memcmp must not get null.
+    if (byte_count0 == 0) {
+        return true;
+    }
     return memcmp(data0, data1, byte_count0) == 0;
 }
 
