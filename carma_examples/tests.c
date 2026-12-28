@@ -1402,14 +1402,15 @@ void test_table_set_key_value() {
 
 void test_table_set_keys_value() {
     auto table = (TableIntArrayInt){};
-    auto keys = (IntArray){};
-    APPEND(keys, 1);
-    SET_RANGE_KEY_VALUE(keys, 2, table);
-    APPEND(keys, 2);
-    SET_RANGE_KEY_VALUE(keys, 3, table);
-    APPEND(keys, 3);
-    SET_RANGE_KEY_VALUE(keys, 0, table);
-    SET_RANGE_KEY_VALUE(keys, 5, table);
+    // The table stores range keys without copying them, so each key needs
+    // its own array that stays unchanged while it is in the table.
+    auto keys1 = MAKE_DARRAY(IntArray, 1);
+    auto keys2 = MAKE_DARRAY(IntArray, 1, 2);
+    auto keys3 = MAKE_DARRAY(IntArray, 1, 2, 3);
+    SET_RANGE_KEY_VALUE(keys1, 2, table);
+    SET_RANGE_KEY_VALUE(keys2, 3, table);
+    SET_RANGE_KEY_VALUE(keys3, 0, table);
+    SET_RANGE_KEY_VALUE(keys3, 5, table);
 
     auto product = 1;
     FOR_EACH(item, table.items) {
@@ -1417,7 +1418,9 @@ void test_table_set_keys_value() {
     }
     ASSERT_EQUAL_INT("test_table_set_keys_value", product, 30);
     FREE_TABLE(table);
-    FREE_DARRAY(keys);
+    FREE_DARRAY(keys1);
+    FREE_DARRAY(keys2);
+    FREE_DARRAY(keys3);
 }
 
 void test_table_missing_key() {
