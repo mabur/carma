@@ -40,27 +40,98 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 // ALLOCATE MEMORY
+//
+// malloc, calloc and realloc only guarantee the alignment of max_align_t
+// (16 bytes on x86-64). Items that need more, such as SIMD vector types,
+// are allocated with aligned_alloc instead. Both kinds are released with
+// free. The alignment is a compile-time constant, so for ordinary items
+// the compiler removes the aligned branch and they keep realloc's speed.
 
-static inline void* carma_byte_malloc(size_t byte_count) {
-    void* buffer = malloc(byte_count);
+#ifdef __cplusplus
+    #define CARMA_ALIGN_OF(type) alignof(type)
+#else
+    #define CARMA_ALIGN_OF(type) _Alignof(type)
+#endif
+
+#define CARMA_ITEM_ALIGNMENT(buffer) CARMA_ALIGN_OF(CARMA_TYPE_OF(*(buffer)))
+
+static inline bool carma_is_over_aligned(size_t alignment) {
+    return alignment > CARMA_ALIGN_OF(max_align_t);
+}
+
+static inline void* carma_aligned_malloc(size_t alignment, size_t byte_count) {
+    void* buffer = NULL;
+    if (!carma_is_over_aligned(alignment)) {
+        buffer = malloc(byte_count);
+    } else {
+#ifdef _WIN32
+        // The Windows C runtime has no aligned_alloc, and its
+        // _aligned_malloc cannot be released with free.
+        CARMA_ABORT_FAILURE("Over-aligned items are not supported on Windows\n");
+#else
+        // aligned_alloc needs a positive multiple of the alignment.
+        size_t padded_count = (byte_count + alignment - 1) / alignment * alignment;
+        buffer = aligned_alloc(alignment, padded_count == 0 ? alignment : padded_count);
+#endif
+    }
     CHECK_INTERNAL(buffer, "malloc failed");
     return buffer;
 }
 
-#define CARMA_REALLOC(buffer, new_capacity) do { \
-    CARMA_TYPE_OF(buffer) carma_realloc_temp_ = (CARMA_TYPE_OF(buffer))realloc((buffer), (new_capacity) * sizeof(CARMA_TYPE_OF(*(buffer)))); \
-    CHECK_INTERNAL(carma_realloc_temp_, "realloc failed"); \
-    buffer = carma_realloc_temp_; \
+static inline void* carma_aligned_calloc(size_t alignment, size_t count, size_t item_size) {
+    if (!carma_is_over_aligned(alignment)) {
+        void* buffer = calloc(count, item_size);
+        CHECK_INTERNAL(buffer, "calloc failed");
+        return buffer;
+    }
+    CHECK_INTERNAL(item_size == 0 || count <= SIZE_MAX / item_size, "calloc failed");
+    void* buffer = carma_aligned_malloc(alignment, count * item_size);
+    memset(buffer, 0, count * item_size);
+    return buffer;
+}
+
+// Like realloc, but also takes the number of bytes in use: aligned_alloc
+// cannot grow a buffer in place, so those bytes are copied to a new one.
+static inline void* carma_aligned_realloc(
+    void* buffer, size_t alignment, size_t used_byte_count, size_t new_byte_count
+) {
+    if (!carma_is_over_aligned(alignment)) {
+        void* result = realloc(buffer, new_byte_count);
+        CHECK_INTERNAL(result, "realloc failed");
+        return result;
+    }
+    void* result = carma_aligned_malloc(alignment, new_byte_count);
+    size_t copy_count = used_byte_count < new_byte_count ? used_byte_count : new_byte_count;
+    if (buffer && copy_count > 0) {
+        memcpy(result, buffer, copy_count);
+    }
+    free(buffer);
+    return result;
+}
+
+// Resize buffer to new_capacity items, keeping its first count items.
+#define CARMA_REALLOC(buffer, count, new_capacity) do { \
+    buffer = (CARMA_TYPE_OF(buffer))carma_aligned_realloc( \
+        (buffer), \
+        CARMA_ITEM_ALIGNMENT(buffer), \
+        (count) * sizeof(CARMA_TYPE_OF(*(buffer))), \
+        (new_capacity) * sizeof(CARMA_TYPE_OF(*(buffer))) \
+    ); \
 } while (0)
 
 #define CARMA_MALLOC(buffer, capacity) do { \
-    buffer = (CARMA_TYPE_OF(buffer))malloc((capacity) * sizeof(CARMA_TYPE_OF(*(buffer)))); \
-    CHECK_INTERNAL(buffer, "malloc failed"); \
+    buffer = (CARMA_TYPE_OF(buffer))carma_aligned_malloc( \
+        CARMA_ITEM_ALIGNMENT(buffer), \
+        (capacity) * sizeof(CARMA_TYPE_OF(*(buffer))) \
+    ); \
 } while (0)
 
 #define CARMA_CALLOC(buffer, capacity) do { \
-    buffer = (CARMA_TYPE_OF(buffer))calloc((capacity), sizeof(CARMA_TYPE_OF(*(buffer)))); \
-    CHECK_INTERNAL(buffer, "calloc failed"); \
+    buffer = (CARMA_TYPE_OF(buffer))carma_aligned_calloc( \
+        CARMA_ITEM_ALIGNMENT(buffer), \
+        (capacity), \
+        sizeof(CARMA_TYPE_OF(*(buffer))) \
+    ); \
 } while (0)
 
 #define INIT_RANGE(range, mycount) do { \
@@ -99,8 +170,7 @@ static inline void* carma_byte_malloc(size_t byte_count) {
         CARMA_AUTO item_size = sizeof(carray[0]); \
         CARMA_AUTO byte_count = sizeof(carray); \
         CARMA_AUTO count = byte_count / item_size; \
-        CARMA_AUTO data = (T*)malloc(byte_count); \
-        CHECK_INTERNAL(data, "malloc failed"); \
+        CARMA_AUTO data = (T*)carma_aligned_malloc(CARMA_ALIGN_OF(T), byte_count); \
         memcpy(data, carray, byte_count); \
         return MAKE(range_type, .data=data, .count=count); \
     }())
@@ -111,8 +181,7 @@ static inline void* carma_byte_malloc(size_t byte_count) {
         CARMA_AUTO item_size = sizeof(carray[0]); \
         CARMA_AUTO byte_count = sizeof(carray); \
         CARMA_AUTO count = byte_count / item_size; \
-        CARMA_AUTO data = (T*)malloc(byte_count); \
-        CHECK_INTERNAL(data, "malloc failed"); \
+        CARMA_AUTO data = (T*)carma_aligned_malloc(CARMA_ALIGN_OF(T), byte_count); \
         memcpy(data, carray, byte_count); \
         return MAKE(darray_type, .data=data, .count=count, .capacity=count); \
     }())
@@ -123,7 +192,10 @@ static inline void* carma_byte_malloc(size_t byte_count) {
     #define CARMA_COUNT_HOMOGENEOUS_VARGS(range_type, ...) CARMA_COUNT_HOMOGENEOUS_VARGS_BYTES(range_type, __VA_ARGS__) / ITEM_SIZE(MAKE(range_type))
 
     #define CARMA_COPY_HOMOGENEOUS_VARGS(range_type, ...) (POINTER_TYPE(MAKE(range_type)))memcpy(\
-        carma_byte_malloc(CARMA_COUNT_HOMOGENEOUS_VARGS_BYTES(range_type, __VA_ARGS__)),\
+        carma_aligned_malloc(\
+            CARMA_ALIGN_OF(VALUE_TYPE(MAKE(range_type))),\
+            CARMA_COUNT_HOMOGENEOUS_VARGS_BYTES(range_type, __VA_ARGS__)\
+        ),\
         CARMA_MAKE_ARRAY_LITERAL(range_type, __VA_ARGS__),\
         CARMA_COUNT_HOMOGENEOUS_VARGS_BYTES(range_type, __VA_ARGS__)\
     )
@@ -321,7 +393,7 @@ static inline bool carma_are_bits_equal(
     if ((dynamic_array).count > (new_capacity)) { \
         (dynamic_array).count = (new_capacity); \
     } \
-    CARMA_REALLOC((dynamic_array).data, (new_capacity)); \
+    CARMA_REALLOC((dynamic_array).data, (dynamic_array).count, (new_capacity)); \
 } while (0)
 
 #define CARMA_DOUBLED_CAPACITY(capacity) \
@@ -341,7 +413,7 @@ static inline bool carma_are_bits_equal(
 #define APPEND(dynamic_array, item) do { \
     if ((dynamic_array).count == (dynamic_array).capacity) { \
         (dynamic_array).capacity = CARMA_DOUBLED_CAPACITY((dynamic_array).capacity); \
-        CARMA_REALLOC((dynamic_array).data, (dynamic_array).capacity); \
+        CARMA_REALLOC((dynamic_array).data, (dynamic_array).count, (dynamic_array).capacity); \
     } \
     ((dynamic_array).data)[(dynamic_array).count] = (item); \
     (dynamic_array).count++; \

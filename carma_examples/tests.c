@@ -958,6 +958,84 @@ void test_erase_if() {
     FREE_DARRAY(expected);
 }
 
+// An item type that needs more alignment than malloc guarantees, like a
+// SIMD vector type.
+typedef struct {
+    alignas(64) double value;
+} WideItem;
+
+typedef struct {
+    WideItem* data;
+    size_t count;
+    size_t capacity;
+} WideArray;
+
+bool is_aligned_wide(const WideItem* data) {
+    return (uintptr_t)data % alignof(WideItem) == 0;
+}
+
+void test_append_over_aligned() {
+    WideArray array;
+    INIT_DARRAY(array, 0, 0);
+    bool aligned = is_aligned_wide(array.data);
+    for (int i = 0; i < 1000; ++i) {
+        APPEND(array, ((WideItem){(double)i}));
+        aligned = aligned && is_aligned_wide(array.data);
+    }
+    bool kept = true;
+    for (size_t i = 0; i < array.count; ++i) {
+        kept = kept && array.data[i].value == (double)i;
+    }
+    ASSERT_BOOL("APPEND over-aligned stays aligned", aligned);
+    ASSERT_BOOL("APPEND over-aligned keeps items", kept);
+    ASSERT_EQUAL_SIZE("APPEND over-aligned count", array.count, 1000);
+    FREE_DARRAY(array);
+}
+
+void test_init_darray_over_aligned() {
+    WideArray array;
+    INIT_DARRAY(array, 3, 5);
+    bool zero = true;
+    for (size_t i = 0; i < array.capacity; ++i) {
+        zero = zero && array.data[i].value == 0.0;
+    }
+    ASSERT_BOOL("INIT_DARRAY over-aligned is aligned", is_aligned_wide(array.data));
+    ASSERT_BOOL("INIT_DARRAY over-aligned is zeroed", zero);
+    FREE_DARRAY(array);
+}
+
+void test_reserve_over_aligned() {
+    WideArray array;
+    INIT_DARRAY(array, 0, 0);
+    for (int i = 0; i < 10; ++i) {
+        APPEND(array, ((WideItem){(double)i}));
+    }
+    RESERVE(array, 4);
+    ASSERT_BOOL("RESERVE over-aligned shrink is aligned", is_aligned_wide(array.data));
+    ASSERT_EQUAL_SIZE("RESERVE over-aligned shrink count", array.count, 4);
+    ASSERT_EQUAL_DOUBLE("RESERVE over-aligned shrink keeps items", array.data[3].value, 3.0);
+    RESERVE(array, 100);
+    ASSERT_BOOL("RESERVE over-aligned grow is aligned", is_aligned_wide(array.data));
+    ASSERT_EQUAL_SIZE("RESERVE over-aligned grow capacity", array.capacity, 100);
+    ASSERT_EQUAL_DOUBLE("RESERVE over-aligned grow keeps items", array.data[2].value, 2.0);
+    FREE_DARRAY(array);
+}
+
+void test_concat_over_aligned() {
+    WideArray array;
+    INIT_DARRAY(array, 0, 0);
+    APPEND(array, ((WideItem){1.0}));
+    WideArray other = MAKE_DARRAY(WideArray, {2.0}, {3.0}, {4.0});
+    ASSERT_BOOL("MAKE_DARRAY over-aligned is aligned", is_aligned_wide(other.data));
+    CONCAT(array, other);
+    ASSERT_BOOL("CONCAT over-aligned is aligned", is_aligned_wide(array.data));
+    ASSERT_EQUAL_SIZE("CONCAT over-aligned count", array.count, 4);
+    ASSERT_EQUAL_DOUBLE("CONCAT over-aligned first", array.data[0].value, 1.0);
+    ASSERT_EQUAL_DOUBLE("CONCAT over-aligned last", array.data[3].value, 4.0);
+    FREE_DARRAY(array);
+    FREE_DARRAY(other);
+}
+
 void test_append() {
     IntArray array;
     INIT_DARRAY(array, 0, 0);
@@ -1770,6 +1848,10 @@ int main() {
     test_erase_if010();
     
     test_append();
+    test_append_over_aligned();
+    test_init_darray_over_aligned();
+    test_reserve_over_aligned();
+    test_concat_over_aligned();
     test_prepend();
     test_concat();
 
