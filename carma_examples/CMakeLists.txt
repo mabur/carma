@@ -45,6 +45,11 @@ target_include_directories(aoc25_day04_part1 PRIVATE ..)
 target_include_directories(aoc25_day05_part1 PRIVATE ..)
 target_include_directories(aoc25_day06_part1 PRIVATE ..)
 
+# sqrt, fmin, fmax live in a separate math library on Unix-like systems.
+if(UNIX)
+    target_link_libraries(raytracer PRIVATE m)
+endif()
+
 # Add warning flags for GCC
 if(CMAKE_C_COMPILER_ID MATCHES "GNU")
     set(WARN_FLAGS
