@@ -39,7 +39,7 @@
 // RANGE ALGORITHMS
 
 #define SUM(range) ({ \
-    typeof(*(range).data) sum = 0; \
+    CARMA_TYPE_OF(*(range).data) sum = 0; \
     FOR_EACH(it, (range)) { \
         sum += *it; \
     } \
