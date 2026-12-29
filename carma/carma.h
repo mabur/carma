@@ -74,14 +74,15 @@ static inline void* carma_aligned_malloc(size_t alignment, size_t byte_count) {
         buffer = aligned_alloc(alignment, padded_count == 0 ? alignment : padded_count);
 #endif
     }
-    CHECK_INTERNAL(buffer, "malloc failed");
+    // malloc(0) may return NULL, and that is not a failure.
+    CHECK_INTERNAL(buffer || byte_count == 0, "malloc failed");
     return buffer;
 }
 
 static inline void* carma_aligned_calloc(size_t alignment, size_t count, size_t item_size) {
     if (!carma_is_over_aligned(alignment)) {
         void* buffer = calloc(count, item_size);
-        CHECK_INTERNAL(buffer, "calloc failed");
+        CHECK_INTERNAL(buffer || count == 0 || item_size == 0, "calloc failed");
         return buffer;
     }
     CHECK_INTERNAL(item_size == 0 || count <= SIZE_MAX / item_size, "calloc failed");
@@ -95,6 +96,12 @@ static inline void* carma_aligned_calloc(size_t alignment, size_t count, size_t 
 static inline void* carma_aligned_realloc(
     void* buffer, size_t alignment, size_t used_byte_count, size_t new_byte_count
 ) {
+    // realloc(buffer, 0) may free buffer and return NULL, or not, and is
+    // undefined in C23, so shrinking to nothing is done explicitly.
+    if (new_byte_count == 0) {
+        free(buffer);
+        return NULL;
+    }
     if (!carma_is_over_aligned(alignment)) {
         void* result = realloc(buffer, new_byte_count);
         CHECK_INTERNAL(result, "realloc failed");

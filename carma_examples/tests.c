@@ -1004,6 +1004,32 @@ void test_init_darray_over_aligned() {
     FREE_DARRAY(array);
 }
 
+void test_reserve_to_zero() {
+    IntArray array;
+    INIT_DARRAY(array, 0, 0);
+    APPEND(array, 1);
+    APPEND(array, 2);
+    RESERVE(array, 0);
+    ASSERT_EQUAL_SIZE("RESERVE to zero count", array.count, 0);
+    ASSERT_EQUAL_SIZE("RESERVE to zero capacity", array.capacity, 0);
+    APPEND(array, 3);
+    ASSERT_EQUAL_SIZE("APPEND after RESERVE to zero count", array.count, 1);
+    ASSERT_EQUAL_INT("APPEND after RESERVE to zero item", array.data[0], 3);
+    FREE_DARRAY(array);
+}
+
+void test_reserve_to_zero_over_aligned() {
+    WideArray array;
+    INIT_DARRAY(array, 0, 0);
+    APPEND(array, ((WideItem){1.0}));
+    RESERVE(array, 0);
+    ASSERT_EQUAL_SIZE("RESERVE over-aligned to zero count", array.count, 0);
+    APPEND(array, ((WideItem){2.0}));
+    ASSERT_BOOL("APPEND over-aligned after RESERVE to zero is aligned", is_aligned_wide(array.data));
+    ASSERT_EQUAL_DOUBLE("APPEND over-aligned after RESERVE to zero item", array.data[0].value, 2.0);
+    FREE_DARRAY(array);
+}
+
 void test_reserve_over_aligned() {
     WideArray array;
     INIT_DARRAY(array, 0, 0);
@@ -1855,6 +1881,8 @@ int main() {
     test_init_darray_over_aligned();
     test_reserve_over_aligned();
     test_concat_over_aligned();
+    test_reserve_to_zero();
+    test_reserve_to_zero_over_aligned();
     test_prepend();
     test_concat();
 
